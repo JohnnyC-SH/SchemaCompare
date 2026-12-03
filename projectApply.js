@@ -4,7 +4,8 @@ const fs = require("fs");
 const path = require("path");
 const vscode = require("vscode");
 const { t } = require("./l10n");
-const { executeLocalSql, readObjectScript } = require("./compareEngine");
+const { executeLocalSql, readObjectScript, getCatalogTable } = require("./compareEngine");
+const { alterTablePlan } = require("./tableAlter");
 
 const TYPE_DIR = {
   Procedure: "Stored Procedures",
@@ -12,7 +13,13 @@ const TYPE_DIR = {
   View: "Views",
   Trigger: "Triggers",
   TableType: "User Defined Types",
+  Table: "Tables",
 };
+
+function splitProjectRows(rows) {
+  const selected = Array.isArray(rows) ? rows : [];
+  return selected.filter((row) => TYPE_DIR[row.type]);
+}
 
 function typeName(type) {
   return t({
@@ -38,25 +45,22 @@ async function applySelectionToProject(source, target, rows) {
   if (!fs.existsSync(projectFile)) {
     throw new Error(t("Could not find the project"));
   }
-  const selected = Array.isArray(rows) ? rows : [];
-  const tables = selected.filter((row) => row.type === "Table");
-  const workable = selected.filter((row) => TYPE_DIR[row.type]);
+  const workable = splitProjectRows(rows);
   if (!workable.length) {
     return {
       written: 0,
       removed: 0,
-      skippedTables: tables.length,
+      skippedTables: 0,
       empty: true,
     };
   }
-  const tableNote = tables.length ? " " + t("{0} tables are left out.", tables.length) : "";
   const choice = await vscode.window.showWarningMessage(
-    t("Write {0} objects into the project.", workable.length) + tableNote,
+    t("Write {0} objects into the project.", workable.length),
     { modal: true },
     t("Apply")
   );
   if (choice !== t("Apply")) {
-    return { cancelled: true, written: 0, removed: 0, skippedTables: tables.length };
+    return { cancelled: true, written: 0, removed: 0, skippedTables: 0 };
   }
 
   const added = [];
@@ -94,7 +98,7 @@ async function applySelectionToProject(source, target, rows) {
     const current = fs.readFileSync(projectFile, "utf8");
     await writeProjectFile(projectFile, updateSqlProjText(current, added, removed));
   }
-  return { written, removed: removed.length, skippedTables: tables.length, cancelled: false };
+  return { written, removed: removed.length, skippedTables: 0, cancelled: false };
 }
 
 async function applySelectionToDatabase(source, target, rows, onProgress) {
@@ -109,44 +113,98 @@ async function applySelectionToDatabase(source, target, rows, onProgress) {
   }
   const shown = workable.slice(0, 8).map((row) => `${typeName(row.type)} ${row.sourceName || row.targetName} (${actionName(row.action)})`);
   const more = workable.length > shown.length ? "\n" + t("… and {0} more.", workable.length - shown.length) : "";
-  const destructive = workable.filter((row) => row.type === "Table" && (row.action === "delete" || row.action === "change"));
+  const destructive = workable.filter((row) => row.type === "Table" && row.action === "delete");
+  const alters = workable.filter((row) => row.type === "Table" && row.action === "change");
   const typeChanges = workable.filter((row) => row.type === "TableType" && (row.action === "delete" || row.action === "change"));
   const dataNote = destructive.length
-    ? "\n" + t("{0} tables are dropped or recreated. Their data is lost.", destructive.length)
+    ? "\n" + t("{0} tables are dropped. Their data is lost.", destructive.length)
+    : "";
+  const alterNote = alters.length
+    ? "\n" + t("{0} tables are altered in place. A column type change keeps the data.", alters.length)
     : "";
   const typeNote = typeChanges.length
     ? "\n" + t("{0} table types are dropped or recreated.", typeChanges.length)
     : "";
   const choice = await vscode.window.showWarningMessage(
-    t("Apply {0} objects to database {1}. Only the checked ones. The database will change.", workable.length, database) + dataNote + typeNote + "\n" + shown.join("\n") + more,
+    t("Apply {0} objects to database {1}. Only the checked ones. The database will change.", workable.length, database) + dataNote + alterNote + typeNote + "\n" + shown.join("\n") + more,
     { modal: true },
     t("Apply")
   );
   if (choice !== t("Apply")) {
     return { cancelled: true, applied: 0, skippedTables: 0, failures: [] };
   }
-  const ordered = workable.slice().sort((a, b) => applyRank(a) - applyRank(b));
+  const ordered = orderDatabaseRows(workable);
+  let pending = ordered;
   const failures = [];
   let applied = 0;
-  for (let index = 0; index < ordered.length; index += 1) {
-    const row = ordered[index];
-    const name = row.sourceName || row.targetName;
-    if (onProgress) onProgress(index + 1, ordered.length, name);
-    try {
-      await executeLocalSql(database, await statementFor(row, database));
-      applied += 1;
-    } catch (error) {
-      failures.push({ name, reason: error.message || t("The engine rejected the script.") });
+  for (let pass = 0; pass < 2 && pending.length; pass += 1) {
+    const again = [];
+    for (let index = 0; index < pending.length; index += 1) {
+      const row = pending[index];
+      const name = row.sourceName || row.targetName;
+      if (onProgress) onProgress(index + 1, pending.length, name);
+      try {
+        await applyDatabaseRow(row, database);
+        applied += 1;
+      } catch (error) {
+        again.push({ row, id: row.id, name, reason: error.message || t("The engine rejected the script.") });
+      }
     }
+    if (pass === 0) {
+      failures.push(...again.filter((item) => item.row.type === "Table" || item.row.type === "TableType"));
+      pending = again.filter((item) => item.row.type !== "Table" && item.row.type !== "TableType").map((item) => item.row);
+      continue;
+    }
+    failures.push(...again);
   }
   return { applied, skippedTables: 0, failures, cancelled: false, empty: false };
 }
 
-function applyRank(row) {
+function orderDatabaseRows(rows) {
+  return rows.slice().sort((a, b) => databaseRank(a) - databaseRank(b) || String(a.name || "").localeCompare(String(b.name || "")));
+}
+
+function databaseRank(row) {
   if (row.action === "delete" && row.type !== "Table" && row.type !== "TableType") return 0;
-  if ((row.type === "Table" || row.type === "TableType") && (row.action === "delete" || row.action === "change")) return 1;
-  if (row.type === "Table" || row.type === "TableType") return 2;
-  return 3;
+  if (row.action === "delete" && row.type === "TableType") return 1;
+  if (row.action === "delete" && row.type === "Table") return 2;
+  if (row.type === "TableType") return 3;
+  if (row.type === "Table" && row.action === "add") return 4;
+  if (row.type === "Table") return 5;
+  if (row.type === "Function") return 6;
+  if (row.type === "View") return 7;
+  if (row.type === "Procedure") return 8;
+  return 9;
+}
+
+async function applyDatabaseRow(row, database) {
+  if (row.type === "Table" && row.action === "change") {
+    await applyTableChange(row, database);
+    return;
+  }
+  await executeLocalSql(database, await statementFor(row, database));
+}
+
+async function applyTableChange(row, database) {
+  const file = await projectScript(row, database);
+  const catalog = getCatalogTable(row.schema, row.name);
+  if (!catalog) {
+    throw new Error(t("Compare again before altering {0}.", row.sourceName || row.name));
+  }
+  const plan = alterTablePlan(file, catalog);
+  const problems = [];
+  for (const statement of plan.statements) {
+    try {
+      await executeLocalSql(database, statement);
+    } catch (error) {
+      problems.push(error.message || t("The engine rejected the script."));
+    }
+  }
+  if (plan.notes.length) problems.push(...plan.notes.map((note) => t(note.key, ...note.args)));
+  if (!plan.statements.length && !problems.length) {
+    throw new Error(t("Could not build an alter for {0}.", row.sourceName || row.name));
+  }
+  if (problems.length) throw new Error(problems.join("\n\n"));
 }
 
 async function statementFor(row, database) {
@@ -160,7 +218,7 @@ async function statementFor(row, database) {
   if (row.action !== "change") {
     return script;
   }
-  return `SET XACT_ABORT ON;\nBEGIN TRAN;\n${dropStatement(row)}\n${script}\nCOMMIT TRAN;`;
+  throw new Error(t("Could not build an alter for {0}.", row.sourceName || row.name));
 }
 
 async function projectScript(row, database) {
@@ -280,4 +338,4 @@ async function deleteProjectFile(file) {
   }
 }
 
-module.exports = { applySelectionToProject, applySelectionToDatabase, updateSqlProjText, toCreateOrAlter };
+module.exports = { applySelectionToProject, applySelectionToDatabase, updateSqlProjText, toCreateOrAlter, splitProjectRows, orderDatabaseRows };

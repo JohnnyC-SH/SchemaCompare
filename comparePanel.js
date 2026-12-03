@@ -8,12 +8,24 @@ const { buildNameDiff, readObjectScript } = require("./compareEngine");
 const { applySelectionToDatabase, applySelectionToProject } = require("./projectApply");
 const { t, webviewL10nScript } = require("./l10n");
 const compareViewScript = fs.readFileSync(path.join(__dirname, "compareView.js"), "utf8");
+const applyOutput = vscode.window.createOutputChannel("Johnny Schema Compare");
 
 const defaultOptions = {
   excludePermissions: true,
   excludeRoleMembership: true,
   excludeUsers: true,
 };
+
+function showApplyFailures(database, applied, total, failures) {
+  applyOutput.clear();
+  applyOutput.appendLine(t("Applied {0} of {1} on {2}. Failed: {3}.", applied, total, database, failures.length));
+  failures.forEach((failure, index) => {
+    applyOutput.appendLine("");
+    applyOutput.appendLine(`${index + 1}. ${failure.name}`);
+    applyOutput.appendLine(failure.reason || t("The engine rejected the script."));
+  });
+  applyOutput.show(true);
+}
 
 async function openComparePanel(context, node) {
   const panel = vscode.window.createWebviewPanel(
@@ -166,9 +178,10 @@ async function onMessage(panel, message) {
     if (panel.applying) return;
     panel.applying = true;
     panel.webview.postMessage({ type: "applying", text: t("Applying…") });
+    let result;
     try {
       const toDatabase = message.source && message.source.kind === "project" && message.target && message.target.kind === "database";
-      const result = toDatabase
+      result = toDatabase
         ? await applySelectionToDatabase(message.source, message.target, message.rows, (current, total, name) => {
           panel.webview.postMessage({ type: "applying", text: t("Applying {0} of {1}: {2}", current, total, name) });
         })
@@ -177,9 +190,7 @@ async function onMessage(panel, message) {
         return;
       }
       if (result.empty) {
-        vscode.window.showInformationMessage(toDatabase
-          ? t("No objects are checked that can be applied.")
-          : t("Checked tables were not written. Their script still lacks indexes and defaults."));
+        vscode.window.showInformationMessage(t("No objects are checked that can be applied."));
         return;
       }
       const tableNote = result.skippedTables ? " " + t("{0} tables were not touched.", result.skippedTables) : "";
@@ -188,10 +199,9 @@ async function onMessage(panel, message) {
         const failures = Array.isArray(result.failures) ? result.failures : [];
         const total = result.applied + failures.length;
         if (failures.length) {
-          const lines = failures.slice(0, 3).map((item) => `${item.name}: ${item.reason}`);
-          const more = failures.length > 3 ? "\n" + t("… and {0} more.", failures.length - 3) : "";
+          showApplyFailures(database, result.applied, total, failures);
           await vscode.window.showWarningMessage(
-            t("Applied {0} of {1} on {2}. Failed: {3}.", result.applied, total, database, failures.length) + "\n" + lines.join("\n") + more,
+            t("Applied {0} of {1} on {2}. Failed: {3}. The detail is in the Johnny Schema Compare output.", result.applied, total, database, failures.length),
             { modal: true }
           );
         } else {
@@ -210,7 +220,10 @@ async function onMessage(panel, message) {
       vscode.window.showErrorMessage(error.message || t("Could not apply the changes to the project"));
     } finally {
       panel.applying = false;
-      panel.webview.postMessage({ type: "applied" });
+      panel.webview.postMessage({
+        type: "applied",
+        failures: result && !result.cancelled && !result.empty && Array.isArray(result.failures) ? result.failures : null,
+      });
     }
     return;
   }
@@ -500,6 +513,8 @@ function compareHtml(state, connections, projects) {
     font-weight: 600;
   }
   .h, .cell { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 3px 8px; }
+  .fail { color: #f48771; white-space: normal; overflow: visible; font-size: 11px; line-height: 1.3; }
+  .cell:has(.fail) { overflow: visible; white-space: normal; }
   .h { position: relative; }
   .h { padding-right: 10px; }
   .grip { position: absolute; top: 0; right: 0; width: 6px; height: 100%; cursor: col-resize; z-index: 2; }

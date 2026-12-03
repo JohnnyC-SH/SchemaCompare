@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.0.5
+
+- Applying a table change alters columns in place, including a data type change, and keeps the rows.
+- Failures are listed in full in the Johnny Schema Compare output, and the grid keeps only the objects that failed.
+- Tables are applied before functions and procedures. Procedures that fail are tried once more after the tables.
+- A table written to the project puts `GO` before each `CREATE INDEX`, so the SQL project build accepts the file.
+- A successful publish closes the dialog and shows the result in the center.
+- Un cambio de tabla ahora altera la columna, también si cambia el tipo, y conserva los datos.
+- Los rechazos quedan completos en la salida de Johnny Schema Compare, y la lista deja solo los que fallaron.
+- Las tablas se aplican antes que las funciones y los procedimientos. Lo que falle se intenta una vez más.
+- Una tabla escrita en el proyecto lleva `GO` antes de cada `CREATE INDEX`, para que el build del proyecto la acepte.
+- Si la publicación sale bien, el cuadro se cierra y el resultado aparece al centro.
+
+## 0.0.4
+
+- Apply from the database to the project now writes tables, including defaults, keys, indexes and checks.
+- Aplicar de la base al proyecto ahora escribe las tablas, con valores default, llaves, índices y checks.
+
 ## 0.0.3
 
 - Added user-defined table types (`CREATE TYPE … AS TABLE`) to compare and apply.

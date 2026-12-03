@@ -12,6 +12,10 @@ Johnny Schema Compare is an independent side project. If it helped you, a **$1 U
 
 Extension for **Visual Studio Code** and **Cursor** that compares a classic SQL project (`.sqlproj`) with a local SQL Server database, object by object, and applies only what you select.
 
+**0.0.5** alters a table in place when applying to the database, so a column can change type without dropping the table. Failures are listed in the output. A table written to the project has `GO` before each index, so the project build accepts it.
+
+**0.0.4** writes tables into the project on Apply, including defaults, keys, indexes and checks.
+
 **0.0.3** adds user-defined table types (`CREATE TYPE … AS TABLE`).
 
 **Author:** [Johnny Sánchez](https://www.johnnycsh.com) · [CreateIT](https://www.createit.com.mx) · [JohnnyC-SH](https://github.com/JohnnyC-SH)  
@@ -70,7 +74,7 @@ npx @vscode/vsce package
 Install in Cursor or VS Code:
 
 ```bash
-cursor --install-extension johnny-schema-compare-0.0.3.vsix
+cursor --install-extension johnny-schema-compare-0.0.5.vsix
 # or: code --install-extension …
 ```
 
@@ -100,6 +104,10 @@ MIT — see `LICENSE` in this folder.
 ## Español
 
 Extensión para **Visual Studio Code** y **Cursor** que compara un proyecto SQL clásico (`.sqlproj`) con una base local de SQL Server, objeto por objeto, y aplica solo lo que marques.
+
+**0.0.5** modifica la tabla sobre sí misma al aplicar hacia la base, así una columna puede cambiar de tipo sin borrarla. Los rechazos quedan en la salida. Una tabla escrita en el proyecto lleva `GO` antes de cada índice, para que el build del proyecto la acepte.
+
+**0.0.4** escribe las tablas en el proyecto al aplicar, con valores default, llaves, índices y checks.
 
 **0.0.3** agrega los tipos de tabla (`CREATE TYPE … AS TABLE`).
 
@@ -157,7 +165,7 @@ npx @vscode/vsce package
 Instalar en Cursor o VS Code:
 
 ```bash
-cursor --install-extension johnny-schema-compare-0.0.3.vsix
+cursor --install-extension johnny-schema-compare-0.0.5.vsix
 # o: code --install-extension …
 ```
 

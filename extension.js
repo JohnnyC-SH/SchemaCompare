@@ -273,20 +273,18 @@ async function onPublishMessage(context, panel, projectFile, name, message) {
   }
 
   const warningText = warnings.length ? " " + t("{0} warnings.", warnings.length) : "";
-  output.appendLine(t("Publish {0}: ready on {1}.", name, database) + warningText);
-  panel.webview.postMessage({ type: "done", text: t("Ready on {0}.", database) + warningText });
+  const summary = t("Publish {0}: ready on {1}.", name, database) + warningText;
+  output.appendLine(summary);
+  panel.dispose();
   if (warnings.length > 0) {
     output.show(true);
-    const choice = await vscode.window.showWarningMessage(
-      t("Publish {0}: ready on {1}.", name, database) + warningText,
-      t("See problems")
-    );
+    const choice = await vscode.window.showWarningMessage(summary, { modal: true }, t("See problems"));
     if (choice) {
       await vscode.commands.executeCommand("workbench.actions.view.problems");
     }
     return;
   }
-  return vscode.window.showInformationMessage(t("Publish {0}: ready on {1}.", name, database));
+  return vscode.window.showInformationMessage(summary, { modal: true });
 }
 
 function cleanAction(node) {

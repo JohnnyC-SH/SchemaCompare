@@ -577,7 +577,7 @@
     function rowHtml(row, template) {
       return `<div class="grid-row object" data-id="${escapeAttr(row.id)}" style="grid-template-columns: ${template}">
         <div class="cell">${escapeHtml(row.typeLabel)}</div>
-        <div class="cell">${escapeHtml(row.sourceName)}</div>
+        <div class="cell">${escapeHtml(row.sourceName)}${row.failure ? `<div class="fail" title="${escapeAttr(row.failure)}">${escapeHtml(row.failure)}</div>` : ""}</div>
         <div class="cell check"><input class="row-check" data-id="${escapeAttr(row.id)}" type="checkbox" ${checked.has(row.id) ? "checked" : ""}></div>
         <div class="cell">${escapeHtml(row.actionLabel)}</div>
         <div class="cell">${escapeHtml(row.targetName)}</div>
@@ -887,6 +887,14 @@
       }
       if (message.type === "applied") {
         setApplying(false);
+        if (Array.isArray(message.failures)) {
+          const failed = new Map(message.failures.map((item) => [String(item.id), item.reason || ""]));
+          diffRows = diffRows.filter((row) => failed.has(String(row.id)));
+          diffRows.forEach((row) => { row.failure = failed.get(String(row.id)); });
+          checked = new Set(diffRows.map((row) => row.id));
+          selectedId = diffRows.some((row) => row.id === selectedId) ? selectedId : "";
+          renderGrid();
+        }
       }
       if (message.type === "script" && message.id === selectedId) {
         const row = diffRows.find((item) => item.id === message.id);

@@ -11,6 +11,8 @@ tools/SqlProjectBuild/obj/**
 **/tsconfig.json
 **/*.map
 **/*.ts
+**/*.test.js
+tableAlter.test.js
 !node_modules/**
 node_modules/@types/**
 node_modules/typescript/**

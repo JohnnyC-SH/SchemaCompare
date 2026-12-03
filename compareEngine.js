@@ -5,6 +5,20 @@ const fs = require("fs");
 const path = require("path");
 const vscode = require("vscode");
 const { t } = require("./l10n");
+const {
+  tableKey,
+  blankTable,
+  takeDefaultLine,
+  takeComputedLine,
+  takePrimaryKeyLine,
+  takeForeignKeyLine,
+  takeIndexLine,
+  takeCheckLine,
+  scriptTableDefinition,
+  scriptTableTypeDefinition,
+  normalizeTypeArgs,
+  typeArg,
+} = require("./tableScript");
 
 const SKIP_DIRECTORIES = new Set(["bin", "obj", "Properties", "node_modules", ".git", ".vs", "Security"]);
 const TYPE_FOLDERS = {
@@ -361,77 +375,12 @@ function signatureFromCatalog(schema, name) {
   return columns.join("\n") + (pk ? `\npk|${pk}` : "");
 }
 
-function normalizeTypeArgs(type, args) {
-  if (["datetime2", "datetimeoffset", "time"].includes(type) && (args === "" || args === "7")) {
-    return "";
-  }
-  if (type === "float" && (args === "" || args === "53")) {
-    return "";
-  }
-  return args;
-}
-
-function typeArg(column) {
-  const type = column.type.toLowerCase();
-  const length = Number(column.maxLength);
-  if (["varchar", "char", "varbinary", "binary"].includes(type)) {
-    return length < 0 ? "max" : String(length);
-  }
-  if (["nvarchar", "nchar"].includes(type)) {
-    return length < 0 ? "max" : String(Math.floor(length / 2));
-  }
-  if (["decimal", "numeric"].includes(type)) {
-    return `${Number(column.precision)},${Number(column.scale)}`;
-  }
-  if (["datetime2", "datetimeoffset", "time"].includes(type)) {
-    return String(Number(column.scale));
-  }
-  return "";
-}
-
 function scriptTable(schema, name) {
-  const table = catalogCache.tables.get(tableKey(schema, name));
-  if (!table || !table.columns.length) {
-    return "";
-  }
-  const lines = table.columns.map((column) => {
-    const type = column.type.toLowerCase();
-    const args = typeArg(column);
-    let line = `    [${column.name}] ${column.type}${args ? `(${args})` : ""}`;
-    if (column.identity) {
-      line += ` IDENTITY(${column.seed}, ${column.increment})`;
-    }
-    line += column.nullable ? " NULL" : " NOT NULL";
-    return line;
-  });
-  if (table.pk.length) {
-    lines.push(`    PRIMARY KEY (${table.pk.map((item) => `[${item}]`).join(", ")})`);
-  }
-  return `CREATE TABLE [${schema}].[${name}] (\n${lines.join(",\n")}\n);`;
+  return scriptTableDefinition(catalogCache.tables.get(tableKey(schema, name)));
 }
 
 function scriptTableType(schema, name) {
-  const table = catalogCache.tables.get(tableKey(schema, name));
-  if (!table || !table.columns.length) {
-    return "";
-  }
-  const lines = table.columns.map((column) => {
-    const args = typeArg(column);
-    let line = `    [${column.name}] ${column.type}${args ? `(${args})` : ""}`;
-    if (column.identity) {
-      line += ` IDENTITY(${column.seed}, ${column.increment})`;
-    }
-    line += column.nullable ? " NULL" : " NOT NULL";
-    return line;
-  });
-  if (table.pk.length) {
-    lines.push(`    PRIMARY KEY (${table.pk.map((item) => `[${item}]`).join(", ")})`);
-  }
-  return `CREATE TYPE [${schema}].[${name}] AS TABLE (\n${lines.join(",\n")}\n);`;
-}
-
-function tableKey(schema, name) {
-  return `${String(schema).toLowerCase()}|${String(name).toLowerCase()}`;
+  return scriptTableTypeDefinition(catalogCache.tables.get(tableKey(schema, name)));
 }
 
 async function queryModuleDefinitions(database) {
@@ -514,7 +463,7 @@ async function queryTableCatalog(database) {
   ].join(" ");
   const pkSql = [
     "SET NOCOUNT ON;",
-    "SELECT s.name + N'|' + o.name + N'|' + CAST(ic.key_ordinal AS nvarchar(10)) + N'|' + c.name",
+    "SELECT s.name + N'|' + o.name + N'|' + CAST(ic.key_ordinal AS nvarchar(10)) + N'|' + c.name + N'|' + CAST(ic.is_descending_key AS nvarchar(1)) + N'|' + CAST(i.type AS nvarchar(3))",
     "FROM sys.indexes i",
     "INNER JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id",
     "INNER JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id",
@@ -525,7 +474,7 @@ async function queryTableCatalog(database) {
   ].join(" ");
   const typePkSql = [
     "SET NOCOUNT ON;",
-    "SELECT s.name + N'|' + tt.name + N'|' + CAST(ic.key_ordinal AS nvarchar(10)) + N'|' + c.name",
+    "SELECT s.name + N'|' + tt.name + N'|' + CAST(ic.key_ordinal AS nvarchar(10)) + N'|' + c.name + N'|' + CAST(ic.is_descending_key AS nvarchar(1)) + N'|' + CAST(i.type AS nvarchar(3))",
     "FROM sys.indexes i",
     "INNER JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id",
     "INNER JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id",
@@ -538,7 +487,7 @@ async function queryTableCatalog(database) {
   const ensure = (schema, name) => {
     const key = tableKey(schema, name);
     if (!tables.has(key)) {
-      tables.set(key, { schema, name, columns: [], pk: [] });
+      tables.set(key, blankTable(schema, name));
     }
     return tables.get(key);
   };
@@ -569,13 +518,97 @@ async function queryTableCatalog(database) {
     ...(await runLocalSql(database, typePkSql, false)).split(/\r?\n/),
   ];
   for (const line of pkLines) {
-    const parts = line.trim().split("|");
-    if (parts.length < 4 || /rows affected/i.test(line)) {
+    if (!line.trim() || /rows affected/i.test(line)) {
       continue;
     }
-    ensure(parts[0], parts[1]).pk.push(parts[3]);
+    takePrimaryKeyLine(tables, line);
   }
+  for (const line of await catalogLines(database, defaultSql())) takeDefaultLine(tables, line);
+  for (const line of await catalogLines(database, computedSql())) takeComputedLine(tables, line);
+  for (const line of await catalogLines(database, foreignKeySql())) takeForeignKeyLine(tables, line);
+  for (const line of await catalogLines(database, indexSql())) takeIndexLine(tables, line);
+  for (const line of await catalogLines(database, checkSql())) takeCheckLine(tables, line);
   return tables;
+}
+
+function defaultSql() {
+  return [
+    "SET NOCOUNT ON;",
+    "SELECT s.name + N'~|~' + o.name + N'~|~' + c.name + N'~|~' +",
+    "REPLACE(REPLACE(REPLACE(dc.definition, CHAR(13), N' '), CHAR(10), N' '), N'~|~', N' ')",
+    "FROM sys.default_constraints dc",
+    "INNER JOIN sys.columns c ON c.object_id = dc.parent_object_id AND c.column_id = dc.parent_column_id",
+    "INNER JOIN sys.objects o ON o.object_id = dc.parent_object_id",
+    "INNER JOIN sys.schemas s ON s.schema_id = o.schema_id",
+    "WHERE o.is_ms_shipped = 0 AND o.type IN ('U','TT');",
+  ].join(" ");
+}
+
+function computedSql() {
+  return [
+    "SET NOCOUNT ON;",
+    "SELECT s.name + N'~|~' + o.name + N'~|~' + c.name + N'~|~' + CAST(cc.is_persisted AS nvarchar(1)) + N'~|~' +",
+    "REPLACE(REPLACE(REPLACE(cc.definition, CHAR(13), N' '), CHAR(10), N' '), N'~|~', N' ')",
+    "FROM sys.computed_columns cc",
+    "INNER JOIN sys.columns c ON c.object_id = cc.object_id AND c.column_id = cc.column_id",
+    "INNER JOIN sys.objects o ON o.object_id = cc.object_id",
+    "INNER JOIN sys.schemas s ON s.schema_id = o.schema_id",
+    "WHERE o.is_ms_shipped = 0 AND o.type IN ('U','TT');",
+  ].join(" ");
+}
+
+function foreignKeySql() {
+  return [
+    "SET NOCOUNT ON;",
+    "SELECT s.name + N'|' + o.name + N'|' + fk.name + N'|' + CAST(fkc.constraint_column_id AS nvarchar(10)) + N'|' + pc.name + N'|' + rs.name + N'|' + ro.name + N'|' + rc.name",
+    "FROM sys.foreign_keys fk",
+    "INNER JOIN sys.foreign_key_columns fkc ON fkc.constraint_object_id = fk.object_id",
+    "INNER JOIN sys.objects o ON o.object_id = fk.parent_object_id",
+    "INNER JOIN sys.schemas s ON s.schema_id = o.schema_id",
+    "INNER JOIN sys.columns pc ON pc.object_id = fkc.parent_object_id AND pc.column_id = fkc.parent_column_id",
+    "INNER JOIN sys.objects ro ON ro.object_id = fk.referenced_object_id",
+    "INNER JOIN sys.schemas rs ON rs.schema_id = ro.schema_id",
+    "INNER JOIN sys.columns rc ON rc.object_id = fkc.referenced_object_id AND rc.column_id = fkc.referenced_column_id",
+    "WHERE o.type = 'U'",
+    "ORDER BY s.name, o.name, fk.name, fkc.constraint_column_id;",
+  ].join(" ");
+}
+
+function indexSql() {
+  return [
+    "SET NOCOUNT ON;",
+    "SELECT s.name + N'~|~' + o.name + N'~|~' + i.name + N'~|~'",
+    "+ CAST(i.is_unique AS nvarchar(1)) + N'~|~' + CAST(i.is_unique_constraint AS nvarchar(1)) + N'~|~'",
+    "+ CAST(i.type AS nvarchar(3)) + N'~|~'",
+    "+ REPLACE(REPLACE(REPLACE(ISNULL(i.filter_definition, N''), CHAR(13), N' '), CHAR(10), N' '), N'~|~', N' ') + N'~|~'",
+    "+ CAST(CASE WHEN ic.is_included_column = 1 THEN 0 ELSE ic.key_ordinal END AS nvarchar(10)) + N'~|~'",
+    "+ CAST(ic.is_included_column AS nvarchar(1)) + N'~|~' + CAST(ic.is_descending_key AS nvarchar(1)) + N'~|~' + c.name",
+    "FROM sys.indexes i",
+    "INNER JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id",
+    "INNER JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id",
+    "INNER JOIN sys.objects o ON o.object_id = i.object_id",
+    "INNER JOIN sys.schemas s ON s.schema_id = o.schema_id",
+    "WHERE i.is_primary_key = 0 AND i.is_hypothetical = 0 AND i.type IN (1, 2)",
+    "AND o.is_ms_shipped = 0 AND o.type IN ('U','TT')",
+    "ORDER BY s.name, o.name, i.index_id, ic.is_included_column, ic.key_ordinal, ic.index_column_id;",
+  ].join(" ");
+}
+
+function checkSql() {
+  return [
+    "SET NOCOUNT ON;",
+    "SELECT s.name + N'~|~' + o.name + N'~|~' +",
+    "REPLACE(REPLACE(REPLACE(cc.definition, CHAR(13), N' '), CHAR(10), N' '), N'~|~', N' ')",
+    "FROM sys.check_constraints cc",
+    "INNER JOIN sys.objects o ON o.object_id = cc.parent_object_id",
+    "INNER JOIN sys.schemas s ON s.schema_id = o.schema_id",
+    "WHERE o.is_ms_shipped = 0 AND o.type IN ('U','TT');",
+  ].join(" ");
+}
+
+async function catalogLines(database, sql) {
+  const text = await runLocalSql(database, sql, false);
+  return String(text || "").split(/\r?\n/).map((line) => line.trim()).filter((line) => line && !/rows affected/i.test(line));
 }
 
 function objectKey(item) {
@@ -631,12 +664,24 @@ function sqlFailureText(error) {
   const stdout = String((error && error.stdout) || "");
   const stderr = String((error && error.stderr) || "");
   const lines = `${stderr}\n${stdout}`.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
-  const index = lines.findIndex((line) => /^Msg\s+\d+/i.test(line));
-  if (index >= 0) {
-    const detail = lines[index + 1] && !/^Msg\s+\d+/i.test(lines[index + 1]) ? lines[index + 1] : "";
-    return `${lines[index]}${detail ? ". " + detail : ""}`.replace(/\s+/g, " ").slice(0, 240);
+  const blocks = [];
+  for (let index = 0; index < lines.length; index += 1) {
+    if (!/^Msg\s+\d+/i.test(lines[index]) && !/^Mensaje\s+\d+/i.test(lines[index])) continue;
+    const parts = [lines[index]];
+    for (let next = index + 1; next < lines.length; next += 1) {
+      if (/^Msg\s+\d+/i.test(lines[next]) || /^Mensaje\s+\d+/i.test(lines[next])) break;
+      if (!/rows affected/i.test(lines[next])) parts.push(lines[next]);
+    }
+    blocks.push(parts.join("\n"));
   }
+  if (blocks.length) return blocks.join("\n\n").slice(0, 4000);
+  const useful = lines.filter((line) => !/rows affected/i.test(line)).slice(0, 12);
+  if (useful.length) return useful.join("\n").slice(0, 4000);
   return t("The engine rejected the script.");
+}
+
+function getCatalogTable(schema, name) {
+  return catalogCache.tables.get(tableKey(schema, name)) || null;
 }
 
 function execFileText(file, args) {
@@ -660,4 +705,4 @@ function executeLocalSql(database, sql) {
   return runLocalSql(database, sql, true, true);
 }
 
-module.exports = { buildNameDiff, readObjectScript, executeLocalSql };
+module.exports = { buildNameDiff, readObjectScript, executeLocalSql, getCatalogTable, sqlFailureText };
