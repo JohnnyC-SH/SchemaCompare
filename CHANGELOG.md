@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.0.6
+
+- Publish runs the SSDT post-deployment script after the schema deploy (`PostDeploy` in the `.sqlproj`, or `Script.PostDeployment.sql` next to the project).
+- Apply from the database to the project writes existing files straight to disk, including stored procedures.
+- Apply tooltips and the database-to-project prompt spell out base versus project.
+- Al publicar se ejecuta el script de post-despliegue SSDT después del despliegue del esquema (`PostDeploy` en el `.sqlproj`, o `Script.PostDeployment.sql` junto al proyecto).
+- Aplicar de la base al proyecto escribe en disco los archivos que ya existen, incluidos los procedimientos.
+- Las ayudas de Aplicar y el aviso base→proyecto dejan claro el sentido.
+
 ## 0.0.5
 
 - Applying a table change alters columns in place, including a data type change, and keeps the rows.

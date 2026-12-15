@@ -1,6 +1,9 @@
 using System.Globalization;
+using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Xml.Linq;
+using Microsoft.Data.SqlClient;
 using Microsoft.SqlServer.Dac;
 using Microsoft.SqlServer.Dac.Model;
 using Microsoft.SqlServer.TransactSql.ScriptDom;
@@ -151,7 +154,12 @@ try
     var published = false;
     if (diagnostics.All(item => item.Severity != "error") && !string.IsNullOrWhiteSpace(database) && !string.IsNullOrWhiteSpace(dacpac))
     {
-        published = PublishDatabase(dacpac, Arg(args, "--server") ?? "localhost,1433", database, diagnostics);
+        var server = Arg(args, "--server") ?? "localhost,1433";
+        published = PublishDatabase(dacpac, server, database, diagnostics);
+        if (published && !string.IsNullOrWhiteSpace(project.PostDeployFile))
+        {
+            published = RunPostDeployScript(project.PostDeployFile, server, database, diagnostics);
+        }
     }
 
     var errorCount = diagnostics.Count(item => item.Severity == "error");
@@ -233,7 +241,30 @@ static Project ReadProject(string projectPath)
     }
 
     var treatWarnings = Value("TreatWarningsAsErrors").Equals("true", StringComparison.OrdinalIgnoreCase);
-    return new Project(directory, Value("DSP"), Value("DefaultCollation"), assembly, treatWarnings, files);
+    var postDeploy = ResolvePostDeployPath(document, root);
+    return new Project(directory, Value("DSP"), Value("DefaultCollation"), assembly, treatWarnings, files, postDeploy);
+}
+
+static string ResolvePostDeployPath(XDocument document, string root)
+{
+    foreach (var item in document.Descendants().Where(element => element.Name.LocalName == "PostDeploy"))
+    {
+        var include = item.Attribute("Include")?.Value;
+        if (string.IsNullOrWhiteSpace(include))
+        {
+            continue;
+        }
+        var relative = include.Replace('\\', Path.DirectorySeparatorChar).Replace('/', Path.DirectorySeparatorChar);
+        var full = Path.GetFullPath(Path.Combine(root, relative));
+        var prefix = root.EndsWith(Path.DirectorySeparatorChar) ? root : root + Path.DirectorySeparatorChar;
+        if (full.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && File.Exists(full))
+        {
+            return full;
+        }
+    }
+
+    var fallback = Path.Combine(root, "Script.PostDeployment.sql");
+    return File.Exists(fallback) ? fallback : "";
 }
 
 static SqlServerVersion ServerVersion(string dsp)
@@ -452,6 +483,104 @@ static IEnumerable<Diagnostic> ValidationMessages(Exception exception)
     }
 }
 
+static bool RunPostDeployScript(string scriptPath, string server, string database, List<Diagnostic> diagnostics)
+{
+    var password = Environment.GetEnvironmentVariable("MSSQL_SA_PASSWORD") ?? "";
+    if (password.Length == 0)
+    {
+        diagnostics.Add(new Diagnostic("error", scriptPath, 1, 1, Ui.Text("The local engine password is missing.", "No está la contraseña del motor local.")));
+        return false;
+    }
+    if (!File.Exists(scriptPath))
+    {
+        diagnostics.Add(new Diagnostic("error", scriptPath, 1, 1, Ui.Text("The post-deployment script is missing.", "No está el script de post-despliegue.")));
+        return false;
+    }
+
+    var builder = new SqlConnectionStringBuilder
+    {
+        DataSource = server,
+        UserID = "sa",
+        Password = password,
+        TrustServerCertificate = true,
+        InitialCatalog = database
+    };
+    builder["Encrypt"] = "Optional";
+
+    try
+    {
+        Console.Error.WriteLine("status\t" + Ui.Text("Running post-deployment script…", "Ejecutando el script de post-despliegue…"));
+        var script = ExpandSqlCmdIncludes(File.ReadAllText(scriptPath), Path.GetDirectoryName(scriptPath) ?? "");
+        using var connection = new SqlConnection(builder.ConnectionString);
+        connection.Open();
+        foreach (var batch in SplitSqlBatches(script))
+        {
+            if (string.IsNullOrWhiteSpace(batch))
+            {
+                continue;
+            }
+            using var command = connection.CreateCommand();
+            command.CommandText = batch;
+            command.CommandTimeout = 0;
+            command.ExecuteNonQuery();
+        }
+        Console.Error.WriteLine("status\t" + Ui.Text("Post-deployment script finished.", "Terminó el script de post-despliegue."));
+        return true;
+    }
+    catch (Exception ex)
+    {
+        diagnostics.Add(new Diagnostic("error", scriptPath, 1, 1, Redact(ex.Message, password)));
+        return false;
+    }
+}
+
+static string ExpandSqlCmdIncludes(string script, string baseDirectory)
+{
+    var output = new StringBuilder();
+    foreach (var raw in script.Replace("\r\n", "\n").Split('\n'))
+    {
+        var line = raw.TrimEnd();
+        var match = Regex.Match(line.TrimStart(), "^:r\\s+(.+)$", RegexOptions.IgnoreCase);
+        if (!match.Success)
+        {
+            output.AppendLine(raw);
+            continue;
+        }
+
+        var include = match.Groups[1].Value.Trim().Trim('"');
+        var path = Path.IsPathRooted(include) ? include : Path.Combine(baseDirectory, include);
+        path = Path.GetFullPath(path);
+        if (!File.Exists(path))
+        {
+            throw new FileNotFoundException(Ui.Text("Included script was not found: ", "No está el script incluido: ") + path, path);
+        }
+        output.AppendLine(ExpandSqlCmdIncludes(File.ReadAllText(path), Path.GetDirectoryName(path) ?? baseDirectory));
+    }
+    return output.ToString();
+}
+
+static IEnumerable<string> SplitSqlBatches(string script)
+{
+    var current = new StringBuilder();
+    foreach (var raw in script.Replace("\r\n", "\n").Split('\n'))
+    {
+        if (Regex.IsMatch(raw.Trim(), "^GO(?:\\s+\\d+)?\\s*$", RegexOptions.IgnoreCase))
+        {
+            if (current.Length > 0)
+            {
+                yield return current.ToString();
+                current.Clear();
+            }
+            continue;
+        }
+        current.AppendLine(raw);
+    }
+    if (current.Length > 0)
+    {
+        yield return current.ToString();
+    }
+}
+
 static bool PublishDatabase(string dacpac, string server, string database, List<Diagnostic> diagnostics)
 {
     var password = Environment.GetEnvironmentVariable("MSSQL_SA_PASSWORD") ?? "";
@@ -539,7 +668,7 @@ static string Redact(string text, string secret)
     return System.Text.RegularExpressions.Regex.Replace(clean, "(?i)(Password\\s*=\\s*)([^;'\"]+)", "$1***");
 }
 
-record Project(string Directory, string Dsp, string Collation, string AssemblyName, bool TreatWarningsAsErrors, List<string> Files);
+record Project(string Directory, string Dsp, string Collation, string AssemblyName, bool TreatWarningsAsErrors, List<string> Files, string PostDeployFile);
 record ObjectSource(string Name, string File, int Line, int Column);
 record Diagnostic(string Severity, string File, int Line, int Column, string Message);
 record Result(bool Ok, string Dacpac, IEnumerable<Diagnostic> Diagnostics, bool Published = false);

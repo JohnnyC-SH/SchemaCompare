@@ -12,6 +12,8 @@ Johnny Schema Compare is an independent side project. If it helped you, a **$1 U
 
 Extension for **Visual Studio Code** and **Cursor** that compares a classic SQL project (`.sqlproj`) with a local SQL Server database, object by object, and applies only what you select.
 
+**0.0.6** runs the SSDT post-deployment script when you publish (`PostDeploy` in the `.sqlproj`, or `Script.PostDeployment.sql` beside the project). Apply from the database to the project writes existing files on disk, including stored procedures.
+
 **0.0.5** alters a table in place when applying to the database, so a column can change type without dropping the table. Failures are listed in the output. A table written to the project has `GO` before each index, so the project build accepts it.
 
 **0.0.4** writes tables into the project on Apply, including defaults, keys, indexes and checks.
@@ -54,12 +56,12 @@ Compare a `.sqlproj` with a local database, in either direction.
 | Compare | Lists tables, table types, procedures, views, functions, and triggers that differ. |
 | Apply | Writes only the checked objects. |
 | Build | Compiles the classic project with DacFx and writes `bin/Debug/<AssemblyName>.dacpac`. Errors open in Problems. |
-| Publish | Sends the whole compiled project to a local database you pick. |
+| Publish | Sends the whole compiled project to a local database you pick, then runs the post-deployment script. |
 | Clean | Removes `bin` and `obj` of the project you right-clicked. |
 
 Right-click the project root: **Clean**, **Build**, **Publish**, **Compare**.
 
-Publish leaves out users, permissions, and role membership. Objects that exist only in the database are not dropped. Publishing stops if a change would delete data.
+Publish leaves out users, permissions, and role membership. Objects that exist only in the database are not dropped. Publishing stops if a change would delete data. After the schema deploy, the extension runs the SSDT post-deployment script (same order as Visual Studio: dacpac publish, then post-deploy).
 
 Each difference has its own checkbox. Select all, then clear any row; that row stays cleared. The same exclusions are on by default in a comparison, and you can turn them back on for that comparison. Schema only: this extension does not compare data.
 
@@ -74,7 +76,7 @@ npx @vscode/vsce package
 Install in Cursor or VS Code:
 
 ```bash
-cursor --install-extension johnny-schema-compare-0.0.5.vsix
+cursor --install-extension johnny-schema-compare-0.0.6.vsix
 # or: code --install-extension …
 ```
 
@@ -104,6 +106,8 @@ MIT — see `LICENSE` in this folder.
 ## Español
 
 Extensión para **Visual Studio Code** y **Cursor** que compara un proyecto SQL clásico (`.sqlproj`) con una base local de SQL Server, objeto por objeto, y aplica solo lo que marques.
+
+**0.0.6** al publicar ejecuta el script de post-despliegue SSDT (`PostDeploy` en el `.sqlproj`, o `Script.PostDeployment.sql` junto al proyecto). Aplicar de la base al proyecto escribe en disco los archivos que ya existen, incluidos los procedimientos.
 
 **0.0.5** modifica la tabla sobre sí misma al aplicar hacia la base, así una columna puede cambiar de tipo sin borrarla. Los rechazos quedan en la salida. Una tabla escrita en el proyecto lleva `GO` antes de cada índice, para que el build del proyecto la acepte.
 
@@ -145,12 +149,12 @@ Compara un `.sqlproj` con una base local, en los dos sentidos.
 | Comparar | Lista tablas, tipos de tabla, procedimientos, vistas, funciones y desencadenadores que difieren. |
 | Aplicar | Escribe solo los objetos marcados. |
 | Compilar | Arma el proyecto clásico con DacFx y escribe `bin/Debug/<AssemblyName>.dacpac`. Los errores se abren en Problemas. |
-| Publicar | Manda el proyecto compilado completo a una base local que eliges. |
+| Publicar | Manda el proyecto compilado completo a una base local que eliges y luego ejecuta el script de post-despliegue. |
 | Limpiar | Quita `bin` y `obj` del proyecto al que le abriste el menú. |
 
 Clic derecho en la raíz del proyecto: **Limpiar**, **Compilar**, **Publicar**, **Comparar**.
 
-Publicar deja fuera usuarios, permisos y pertenencia a roles. Lo que solo existe en la base no se borra. La publicación se detiene si un cambio borraría datos.
+Publicar deja fuera usuarios, permisos y pertenencia a roles. Lo que solo existe en la base no se borra. La publicación se detiene si un cambio borraría datos. Después del despliegue del esquema, la extensión ejecuta el script de post-despliegue SSDT (mismo orden que Visual Studio: publicar el dacpac y luego post-despliegue).
 
 Cada diferencia tiene su checkbox. Se puede marcar todo y luego quitar una fila; esa fila se queda sin marca. Esas mismas exclusiones vienen activadas en la comparación, y puedes volver a incluirlas en esa comparación. Solo esquema: esta extensión no compara datos.
 
@@ -165,7 +169,7 @@ npx @vscode/vsce package
 Instalar en Cursor o VS Code:
 
 ```bash
-cursor --install-extension johnny-schema-compare-0.0.5.vsix
+cursor --install-extension johnny-schema-compare-0.0.6.vsix
 # o: code --install-extension …
 ```
 

@@ -515,8 +515,8 @@
       button.title = toDatabase
         ? t("Apply only the checked objects to the database. Publish sends the whole project.")
         : toProject
-          ? t("Write the checked objects into the project.")
-          : t("Choose a project and a database.");
+          ? t("Write the checked objects from the database into the project.")
+          : t("Pick the database and the project, then compare.");
     }
 
     function columnTemplate() {

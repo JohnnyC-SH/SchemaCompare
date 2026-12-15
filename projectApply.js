@@ -55,7 +55,7 @@ async function applySelectionToProject(source, target, rows) {
     };
   }
   const choice = await vscode.window.showWarningMessage(
-    t("Write {0} objects into the project.", workable.length),
+    t("Write {0} checked objects from the database into the project.", workable.length),
     { modal: true },
     t("Apply")
   );
@@ -305,27 +305,27 @@ function escapeRegExp(value) {
 
 async function writeProjectFile(file, text) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
+  const normalized = String(text);
   const uri = vscode.Uri.file(file);
-  if (!fs.existsSync(file)) {
-    fs.writeFileSync(file, text, "utf8");
+  if (fs.existsSync(file)) {
+    const onDisk = fs.readFileSync(file, "utf8");
+    if (onDisk.replace(/\r\n/g, "\n") === normalized.replace(/\r\n/g, "\n")) {
+      return;
+    }
+    fs.writeFileSync(file, normalized, "utf8");
+    const open = vscode.workspace.textDocuments.find((doc) => doc.uri.fsPath === file);
+    if (open) {
+      const edit = new vscode.WorkspaceEdit();
+      edit.replace(
+        uri,
+        new vscode.Range(open.positionAt(0), open.positionAt(open.getText().length)),
+        normalized
+      );
+      await vscode.workspace.applyEdit(edit);
+    }
     return;
   }
-  const document = await vscode.workspace.openTextDocument(uri);
-  if (document.getText().replace(/\r\n/g, "\n") === text.replace(/\r\n/g, "\n")) {
-    return;
-  }
-  const edit = new vscode.WorkspaceEdit();
-  edit.replace(
-    uri,
-    new vscode.Range(document.positionAt(0), document.positionAt(document.getText().length)),
-    text
-  );
-  if (!await vscode.workspace.applyEdit(edit)) {
-    throw new Error(t("Could not write {0}", path.basename(file)));
-  }
-  if (document.isDirty) {
-    await document.save();
-  }
+  fs.writeFileSync(file, normalized, "utf8");
 }
 
 async function deleteProjectFile(file) {
@@ -338,4 +338,12 @@ async function deleteProjectFile(file) {
   }
 }
 
-module.exports = { applySelectionToProject, applySelectionToDatabase, updateSqlProjText, toCreateOrAlter, splitProjectRows, orderDatabaseRows };
+module.exports = {
+  applySelectionToProject,
+  applySelectionToDatabase,
+  updateSqlProjText,
+  toCreateOrAlter,
+  splitProjectRows,
+  orderDatabaseRows,
+  writeProjectFile,
+};

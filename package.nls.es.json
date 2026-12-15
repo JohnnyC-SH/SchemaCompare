@@ -1,5 +1,5 @@
 {
-  "extension.description": "Compara un .sqlproj clásico con una base local de SQL Server y aplica solo los objetos que elijas.",
+  "extension.description": "Compara un .sqlproj clásico con una base local de SQL Server, aplica solo los objetos que elijas y ejecuta el script de post-despliegue SSDT al publicar.",
   "view.projects": "Proyectos",
   "command.open": "Abrir",
   "command.clean": "Limpiar",

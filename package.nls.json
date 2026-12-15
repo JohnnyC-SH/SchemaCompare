@@ -1,5 +1,5 @@
 {
-  "extension.description": "Compare a classic .sqlproj with a local SQL Server database and apply only the objects you choose.",
+  "extension.description": "Compare a classic .sqlproj with a local SQL Server database, apply only the objects you choose, and run the SSDT post-deployment script when you publish.",
   "view.projects": "Projects",
   "command.open": "Open",
   "command.clean": "Clean",
